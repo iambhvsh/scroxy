@@ -1,0 +1,28 @@
+{
+  "name": "scroxy",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Webhook-based scrobble server for Cloudflare Workers and Workers KV.",
+  "license": "MIT",
+  "author": "Bhavesh Patil <iambhvsh@proton.me> (https://github.com/iambhvsh)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iambhvsh/scroxy.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/node": "26.6.11",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.170.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
