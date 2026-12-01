@@ -1,63 +1,21 @@
-import { getEdgeCache } from './cache.ts';
 import { parsePositiveInt } from './sanitize.ts';
 import type { Env, RateLimitResult } from './types.ts';
 
-const CACHE_NAME = 'scroxy-rate-limit';
 const DEFAULT_MAX = 60;
 const DEFAULT_WINDOW_SEC = 60;
-const localCounters = new Map<string, { count: number; expiresAt: number }>();
+
+interface DoRateLimitResponse {
+  allowed: boolean;
+  remaining: number;
+  resetAt: number;
+  retryAfter: number;
+}
 
 function getClientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip')?.trim() || 'anonymous';
 }
 
-async function readCounter(cacheKey: Request, now: number): Promise<number> {
-  const cache = await getEdgeCache(CACHE_NAME);
-  if (cache) {
-    try {
-      const cached = await cache.match(cacheKey);
-      if (cached) {
-        const value = Number(await cached.text());
-        if (Number.isFinite(value) && value >= 0) return value;
-      }
-    } catch {
-      // Cache API is unavailable in local unit tests.
-    }
-  }
-
-  const entry = localCounters.get(cacheKey.url);
-  if (!entry || entry.expiresAt <= now) {
-    localCounters.delete(cacheKey.url);
-    return 0;
-  }
-  return entry.count;
-}
-
-async function writeCounter(
-  cacheKey: Request,
-  count: number,
-  windowSec: number,
-  now: number
-): Promise<void> {
-  if (localCounters.size > 1000) localCounters.clear();
-  localCounters.set(cacheKey.url, { count, expiresAt: now + windowSec * 1000 });
-
-  const cache = await getEdgeCache(CACHE_NAME);
-  if (!cache) return;
-
-  try {
-    await cache.put(
-      cacheKey,
-      new Response(String(count), {
-        headers: { 'Cache-Control': `public, max-age=${windowSec}` },
-      })
-    );
-  } catch {
-    // Ignore Cache API errors outside the Workers runtime.
-  }
-}
-
-/** Per-IP rate limit using the native binding or an edge-cache window. */
+/** Per-IP rate limit using the native binding or the Durable Object. */
 export async function checkRateLimit(request: Request, env: Env): Promise<RateLimitResult> {
   const limit = parsePositiveInt(env.RATE_LIMIT_MAX, DEFAULT_MAX);
   const windowSec = parsePositiveInt(env.RATE_LIMIT_WINDOW_SECONDS, DEFAULT_WINDOW_SEC);
@@ -77,21 +35,32 @@ export async function checkRateLimit(request: Request, env: Env): Promise<RateLi
     return { allowed: success, retryAfter, headers };
   }
 
-  const cacheKey = new Request(`https://rate-limit.internal/${encodeURIComponent(ip)}/${bucket}`);
-  const current = await readCounter(cacheKey, now);
-  const next = current + 1;
-  const remaining = Math.max(0, limit - next);
-
-  if (current < limit) {
-    await writeCounter(cacheKey, next, windowSec, now);
+  if (env.SCROXY_DO) {
+    const stub = env.SCROXY_DO.get(env.SCROXY_DO.idFromName('default'));
+    const res = await stub.fetch('https://scroxy.internal/rate-limit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: ip, limit, windowSec }),
+    });
+    if (!res.ok) throw new Error(`Rate-limit DO returned ${res.status}`);
+    const data = (await res.json()) as DoRateLimitResponse;
+    return {
+      allowed: data.allowed,
+      retryAfter: data.retryAfter,
+      headers: {
+        'X-RateLimit-Limit': String(limit),
+        'X-RateLimit-Remaining': String(data.remaining),
+        'X-RateLimit-Reset': String(data.resetAt),
+      },
+    };
   }
 
   return {
-    allowed: current < limit,
+    allowed: true,
     retryAfter,
     headers: {
       'X-RateLimit-Limit': String(limit),
-      'X-RateLimit-Remaining': String(remaining),
+      'X-RateLimit-Remaining': String(limit),
       'X-RateLimit-Reset': String(resetAt),
     },
   };

@@ -60,14 +60,14 @@ async function handleScrobble(
   ctx: ExecutionContext,
   headers: Record<string, string>
 ): Promise<Response> {
-  if (!env.SCROXY_DO) {
-    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, headers);
-  }
   if (!env.WEBHOOK_SECRET?.trim()) {
     return jsonResponse({ error: 'WEBHOOK_SECRET is not configured' }, 503, headers);
   }
   if (!(await isWebhookAuthorized(request, env))) {
     return jsonResponse({ error: 'Unauthorized' }, 401, headers);
+  }
+  if (!env.SCROXY_DO) {
+    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, headers);
   }
 
   const contentLength = Number(request.headers.get('content-length') ?? 0);
@@ -115,6 +115,9 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
   const { pathname } = new URL(request.url);
 
   if (isRead && pathname === '/health') {
+    if (!env.SCROXY_DO) {
+      return jsonResponse({ ok: false, error: 'SCROXY_DO binding is not configured' }, 503, noStore, headOnly);
+    }
     return jsonResponse({ ok: true }, 200, noStore, headOnly);
   }
 
@@ -141,12 +144,12 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     return jsonResponse({ error: 'Not found' }, 404, rateNoStore, headOnly);
   }
 
-  if (!env.SCROXY_DO) {
-    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, rateNoStore, headOnly);
-  }
-
   if (!(await isReadAuthorized(request, env))) {
     return jsonResponse({ error: 'Unauthorized' }, 401, rateNoStore, headOnly);
+  }
+
+  if (!env.SCROXY_DO) {
+    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, rateNoStore, headOnly);
   }
 
   if (env.PROXY_SECRET?.trim()) {

@@ -51,15 +51,18 @@ function callWorker(url: string, init: RequestInit = {}, env: Env = {}): Promise
 }
 
 test('health, HEAD, 404, 405, and 503 responses', async () => {
-  const health = await callWorker('https://scroxy.example/health');
-  assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: true });
+  const unreadyHealth = await callWorker('https://scroxy.example/health');
+  assert.equal(unreadyHealth.status, 503);
 
   const missingBinding = await callWorker('https://scroxy.example/');
   assert.equal(missingBinding.status, 503);
 
   const env: Env = {};
   env.SCROXY_DO = createMockDurableNamespace(env);
+
+  const health = await callWorker('https://scroxy.example/health', {}, env);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
 
   const head = await callWorker('https://scroxy.example/', { method: 'HEAD' }, env);
   assert.equal(head.status, 200);
@@ -92,22 +95,30 @@ test('strict CORS allows exact/wildcard subdomains and blocks others without Ref
   assert.equal(blocked.headers.get('access-control-allow-origin'), null);
 });
 
-test('webhook enforces binding, auth, UTF-8 byte limits, and valid JSON', async () => {
-  const noDo = await callWorker('https://scroxy.example/scrobble', { method: 'POST' });
-  assert.equal(noDo.status, 503);
-
-  const env: Env = {};
-  env.SCROXY_DO = createMockDurableNamespace(env);
-  const unconfigured = await callWorker('https://scroxy.example/scrobble', { method: 'POST' }, env);
+test('webhook enforces auth before binding check, UTF-8 byte limits, and valid JSON', async () => {
+  const unconfigured = await callWorker('https://scroxy.example/scrobble', { method: 'POST' });
   assert.equal(unconfigured.status, 503);
 
-  env.WEBHOOK_SECRET = 'top-secret';
+  const env: Env = { WEBHOOK_SECRET: 'top-secret' };
   const unauthorized = await callWorker(
     'https://scroxy.example/scrobble',
     { method: 'POST', body: JSON.stringify({ event: 'playing', name: 'Song', artist: 'Artist' }) },
     env
   );
   assert.equal(unauthorized.status, 401);
+
+  const noDo = await callWorker(
+    'https://scroxy.example/scrobble',
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer top-secret' },
+      body: JSON.stringify({ event: 'playing', name: 'Song', artist: 'Artist' }),
+    },
+    env
+  );
+  assert.equal(noDo.status, 503);
+
+  env.SCROXY_DO = createMockDurableNamespace(env);
 
   const multibyte = JSON.stringify({ event: 'playing', name: '🎵'.repeat(5000), artist: 'Artist' });
   const tooLarge = await callWorker(
