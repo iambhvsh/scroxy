@@ -2,7 +2,7 @@
   "name": "scroxy",
   "private": true,
   "version": "1.0.0",
-  "description": "Webhook-based scrobble server for Cloudflare Workers and Workers KV.",
+  "description": "Webhook-based scrobble server for Cloudflare Workers and Durable Objects.",
   "license": "MIT",
   "author": "Bhavesh Patil <iambhvsh@proton.me> (https://github.com/iambhvsh)",
   "repository": {

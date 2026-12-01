@@ -32,7 +32,7 @@ Send flat JSON or wrap track fields inside `track: { ... }`:
 | Album | `album`, `albumName` | Optional |
 | Artwork | `artworkUrl`, `artwork`, `thumbnailUrl`, `thumbnail`, `coverUrl`, `cover`, `image`, `thumbnails` (`string[]` or `{ url }[]`) | HTTPS only |
 | Track URL | `url`, `trackUrl`, `videoUrl`, `link`, `videoId` | HTTPS only; 11-char `videoId` maps to `music.youtube.com` |
-| Duration | `durationSec`, `duration`, `durationMs`, `lengthSeconds` | Values `> 10000` are treated as milliseconds |
+| Duration | `durationSec`, `duration`, `durationMs`, `lengthSeconds` | `durationMs` is in milliseconds; all others are in seconds |
 | Timestamp | `date`, `timestamp`, `playedAt` | ISO-8601 or Unix epoch; defaults to server time |
 
 ## Example (YouTube / Music Client)

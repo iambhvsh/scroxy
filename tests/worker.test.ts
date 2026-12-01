@@ -12,18 +12,24 @@ function createCtx(): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-function createMockDurableNamespace(env: Env): DurableObjectNamespace {
+function createMockDurableNamespace(env: Env, delayMs = 0): DurableObjectNamespace {
   const data = new Map<string, unknown>();
+  const wait = () => (delayMs > 0 ? new Promise((resolve) => setTimeout(resolve, delayMs)) : Promise.resolve());
+
   const storage = {
     async get<T>(key: string): Promise<T | undefined> {
+      await wait();
       return data.get(key) as T | undefined;
     },
     async put(key: string, value: unknown): Promise<void> {
+      await wait();
       data.set(key, value);
     },
   } as unknown as DurableObjectStorage;
 
   const instance = new ScroxyState({ storage } as DurableObjectState, env);
+  let queue: Promise<Response> = Promise.resolve(new Response(null, { status: 200 }));
+
   return {
     idFromName(name: string) {
       return { toString: () => name } as DurableObjectId;
@@ -31,7 +37,9 @@ function createMockDurableNamespace(env: Env): DurableObjectNamespace {
     get() {
       return {
         fetch(input: RequestInfo | URL, init?: RequestInit) {
-          return instance.fetch(new Request(input, init));
+          const run = queue.then(() => instance.fetch(new Request(input, init)));
+          queue = run.catch(() => new Response(null, { status: 500 }));
+          return run;
         },
       } as unknown as DurableObjectStub;
     },
@@ -42,19 +50,25 @@ function callWorker(url: string, init: RequestInit = {}, env: Env = {}): Promise
   return worker.fetch(new Request(url, init), env, createCtx());
 }
 
-test('health, HEAD, 404, and 405 responses', async () => {
+test('health, HEAD, 404, 405, and 503 responses', async () => {
   const health = await callWorker('https://scroxy.example/health');
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
 
-  const head = await callWorker('https://scroxy.example/', { method: 'HEAD' });
+  const missingBinding = await callWorker('https://scroxy.example/');
+  assert.equal(missingBinding.status, 503);
+
+  const env: Env = {};
+  env.SCROXY_DO = createMockDurableNamespace(env);
+
+  const head = await callWorker('https://scroxy.example/', { method: 'HEAD' }, env);
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
 
-  const missing = await callWorker('https://scroxy.example/unknown');
+  const missing = await callWorker('https://scroxy.example/unknown', {}, env);
   assert.equal(missing.status, 404);
 
-  const method = await callWorker('https://scroxy.example/', { method: 'DELETE' });
+  const method = await callWorker('https://scroxy.example/', { method: 'DELETE' }, env);
   assert.equal(method.status, 405);
 });
 
@@ -78,11 +92,16 @@ test('strict CORS allows exact/wildcard subdomains and blocks others without Ref
   assert.equal(blocked.headers.get('access-control-allow-origin'), null);
 });
 
-test('webhook enforces auth, UTF-8 byte limits, and valid JSON', async () => {
-  const unconfigured = await callWorker('https://scroxy.example/scrobble', { method: 'POST' });
+test('webhook enforces binding, auth, UTF-8 byte limits, and valid JSON', async () => {
+  const noDo = await callWorker('https://scroxy.example/scrobble', { method: 'POST' });
+  assert.equal(noDo.status, 503);
+
+  const env: Env = {};
+  env.SCROXY_DO = createMockDurableNamespace(env);
+  const unconfigured = await callWorker('https://scroxy.example/scrobble', { method: 'POST' }, env);
   assert.equal(unconfigured.status, 503);
 
-  const env: Env = { WEBHOOK_SECRET: 'top-secret' };
+  env.WEBHOOK_SECRET = 'top-secret';
   const unauthorized = await callWorker(
     'https://scroxy.example/scrobble',
     { method: 'POST', body: JSON.stringify({ event: 'playing', name: 'Song', artist: 'Artist' }) },
@@ -99,9 +118,9 @@ test('webhook enforces auth, UTF-8 byte limits, and valid JSON', async () => {
   assert.equal(tooLarge.status, 413);
 });
 
-test('Durable Object preserves scrobble and playing under concurrent events', async () => {
+test('Durable Object preserves scrobble and playing under concurrent events with async storage', async () => {
   const env: Env = { WEBHOOK_SECRET: 'top-secret', PROXY_SECRET: 'read-secret' };
-  env.SCROXY_DO = createMockDurableNamespace(env);
+  env.SCROXY_DO = createMockDurableNamespace(env, 10);
 
   await Promise.all([
     callWorker(
@@ -163,6 +182,8 @@ test('Durable Object preserves scrobble and playing under concurrent events', as
 
 test('accepts YouTube client fields and returns 500 JSON on storage failure', async () => {
   const env: Env = { WEBHOOK_SECRET: 'top-secret' };
+  env.SCROXY_DO = createMockDurableNamespace(env);
+
   const res = await callWorker(
     'https://scroxy.example/scrobble',
     {
@@ -202,6 +223,8 @@ test('accepts YouTube client fields and returns 500 JSON on storage failure', as
 
 test('enforces rate limit without x-forwarded-for spoofing', async () => {
   const env: Env = { RATE_LIMIT_MAX: '1' };
+  env.SCROXY_DO = createMockDurableNamespace(env);
+
   const first = await callWorker(
     'https://scroxy.example/',
     { headers: { 'cf-connecting-ip': '198.51.100.10' } },

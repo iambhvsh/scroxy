@@ -14,18 +14,22 @@ export class ScroxyState {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (request.method === 'POST') {
+      const input = (await request.json()) as WebhookInput;
+      const now = Date.now();
+      const state = (await this.ctx.storage.get<StoredState>(STATE_KEY)) ?? {
+        nowPlaying: null,
+        lastPlayed: null,
+      };
+      const next = applyStateEvent(state, input, this.env, now);
+      await this.ctx.storage.put(STATE_KEY, next);
+      return Response.json(toPublicActivity(next, now));
+    }
+
     const state = (await this.ctx.storage.get<StoredState>(STATE_KEY)) ?? {
       nowPlaying: null,
       lastPlayed: null,
     };
-
-    if (request.method === 'POST') {
-      const input = (await request.json()) as WebhookInput;
-      const next = applyStateEvent(state, input, this.env, Date.now());
-      await this.ctx.storage.put(STATE_KEY, next);
-      return Response.json(toPublicActivity(next, Date.now()));
-    }
-
     return Response.json(toPublicActivity(state, Date.now()));
   }
 }

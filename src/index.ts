@@ -60,6 +60,9 @@ async function handleScrobble(
   ctx: ExecutionContext,
   headers: Record<string, string>
 ): Promise<Response> {
+  if (!env.SCROXY_DO) {
+    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, headers);
+  }
   if (!env.WEBHOOK_SECRET?.trim()) {
     return jsonResponse({ error: 'WEBHOOK_SECRET is not configured' }, 503, headers);
   }
@@ -136,6 +139,10 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
 
   if (pathname !== '/' && pathname !== '/activity') {
     return jsonResponse({ error: 'Not found' }, 404, rateNoStore, headOnly);
+  }
+
+  if (!env.SCROXY_DO) {
+    return jsonResponse({ error: 'SCROXY_DO binding is not configured' }, 503, rateNoStore, headOnly);
   }
 
   if (!(await isReadAuthorized(request, env))) {
