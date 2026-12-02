@@ -13,7 +13,7 @@ export async function getEdgeCache(name: string): Promise<Cache | null> {
 }
 
 function isTrackOrNull(value: unknown): boolean {
-  return value === null || (typeof value === 'object' && value !== null && 'name' in value);
+  return value === null || (typeof value === 'object' && 'name' in value);
 }
 
 /** Runtime guard so a corrupt cache entry is treated as a miss instead of served. */
