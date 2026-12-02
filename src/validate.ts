@@ -37,7 +37,13 @@ function readArtist(raw: Record<string, unknown>): string {
 
 function readArtwork(raw: Record<string, unknown>): string {
   const direct = sanitizeUrl(
-    raw.artworkUrl ?? raw.artwork ?? raw.thumbnailUrl ?? raw.thumbnail ?? raw.coverUrl ?? raw.cover ?? raw.image
+    raw.artworkUrl ??
+      raw.artwork ??
+      raw.thumbnailUrl ??
+      raw.thumbnail ??
+      raw.coverUrl ??
+      raw.cover ??
+      raw.image
   );
   if (direct) return direct;
 

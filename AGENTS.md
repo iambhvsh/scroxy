@@ -1,36 +1,44 @@
 # AGENTS.md
 
-`scroxy` is a Cloudflare Worker for webhook-based scrobbling (`POST /scrobble`) and reading listening activity (`GET /`) backed by a SQLite Durable Object (`ScroxyState`).
+`scroxy` is a Cloudflare Worker for webhook-based scrobbling (`POST /v1/scrobble`) and reading listening activity
+(`GET /v1/activity`), backed by a SQLite Durable Object (`ScroxyState`). Read `CONTRIBUTING.md` and `docs/architecture.md` first.
 
 ## Files
 
-- `src/index.ts` — HTTP router (`GET /`, `HEAD /`, `GET /health`, `POST /scrobble`) and global error handler
-- `src/durable.ts` — `ScroxyState` Durable Object for serialized state updates
-- `src/store.ts` — `ScrobbleStore` interface, state transitions, and in-memory test fallback
+- `src/index.ts` — Entrypoint: request ID, structured request log, global error boundary, standard headers
+- `src/router.ts` — Route table, rate limiting, and handlers (`activity`, `scrobble`, `health`, `ready`)
+- `src/durable.ts` — `ScroxyState` Durable Object (serialized state updates). **No `await` between storage `get` and `put`.**
+- `src/store.ts` — Pure state transitions, state normalization, and the Durable Object client
 - `src/auth.ts` — Constant-time secret verification
 - `src/validate.ts` — Webhook payload validation and normalization
-- `src/limiter.ts` — Per-IP rate limiter (`RATE_LIMITER` binding or edge cache)
-- `src/cache.ts` — Edge Cache API helper
+- `src/limiter.ts` — Per-IP rate limiter (`RATE_LIMITER` binding, edge-cache fallback, fails open)
+- `src/cache.ts` — Edge Cache API helpers (cache-aside, invalidate on write)
 - `src/cors.ts` — Origin and wildcard-subdomain CORS handling
+- `src/http.ts` — JSON responses, request IDs, security headers
+- `src/log.ts` — Structured JSON logger
 - `src/sanitize.ts` — String, date, and HTTPS URL helpers
-- `src/types.ts` — `Env`, `Track`, `Activity`, and `WebhookInput` types
-- `tests/worker.test.ts` — Unit tests (`node --test`)
-- `docs/setup.md` — Deployment steps
-- `docs/players.md` — Player/YouTube client webhook format
+- `src/types.ts` — Shared types
+- `tests/unit/` — Pure-logic tests; `tests/*.test.ts` — integration, OpenAPI contract, and config tests
+- `tests/e2e/` — Boots the real Workers runtime (`wrangler dev`) for concurrency, persistence, rate limiting
+- `docs/` — setup, players, architecture, operations, threat model, ADRs, `openapi.yaml`
 
 ## Commands
 
 ```bash
 pnpm install
-pnpm run check   # tsc --noEmit
-pnpm test        # node --test tests/*.test.ts
-pnpm run dev     # wrangler dev
-pnpm run deploy  # wrangler deploy
+pnpm run validate      # lint + types + coverage + OpenAPI + e2e (what CI runs)
+pnpm run lint:fix      # auto-fix formatting
+pnpm test              # fast tests
+pnpm run test:e2e      # real runtime tests
+pnpm run dev           # wrangler dev
+pnpm run deploy        # production; deploy:staging for staging
 ```
 
 ## Conventions
 
-- Strict TypeScript (`noImplicitAny`, `noUncheckedIndexedAccess`); no `any`.
+- Strict TypeScript (`noImplicitAny`, `noUncheckedIndexedAccess`); no `any`, no non-null assertions. Biome enforces style.
 - Single-word module names under `src/`.
-- Run `pnpm run check` and `pnpm test` after edits.
-- Never commit `.dev.vars` or secrets.
+- Keep `RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW_SECONDS` equal to the `RATE_LIMITER` binding in every environment (a test checks).
+- Any behaviour change updates `docs/openapi.yaml`, `CHANGELOG.md`, and the version in `package.json` (a test checks all three agree).
+- GitHub Actions must be pinned to full commit SHAs.
+- Never commit `.dev.vars` or secrets, and never log headers or request bodies.

@@ -1,0 +1,38 @@
+{
+  "name": "scroxy-e2e-ratelimit",
+  "main": "../../src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCROXY_DO",
+        "class_name": "ScroxyState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ScroxyState"]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "2002",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "e2e",
+    "LOG_LEVEL": "warn",
+    "ALLOWED_ORIGIN": "*",
+    "CACHE_TTL_SECONDS": "0",
+    "NOW_PLAYING_TTL_SECONDS": "300",
+    "RATE_LIMIT_MAX": "5",
+    "RATE_LIMIT_WINDOW_SECONDS": "60"
+  }
+}

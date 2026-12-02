@@ -8,6 +8,8 @@ export interface Env {
   RATE_LIMIT_MAX?: string;
   RATE_LIMIT_WINDOW_SECONDS?: string;
   RATE_LIMITER?: RateLimit;
+  ENVIRONMENT?: string;
+  LOG_LEVEL?: string;
 }
 
 export type ScrobbleEvent = 'playing' | 'scrobble' | 'paused' | 'stopped';
@@ -52,4 +54,6 @@ export interface RateLimitResult {
   allowed: boolean;
   headers: Record<string, string>;
   retryAfter: number;
+  /** True when the limiter backend failed and the request was allowed anyway (fail-open). */
+  degraded?: boolean;
 }

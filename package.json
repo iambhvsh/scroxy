@@ -1,7 +1,7 @@
 {
   "name": "scroxy",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Webhook-based scrobble server for Cloudflare Workers and Durable Objects.",
   "license": "MIT",
   "author": "Bhavesh Patil <iambhvsh@proton.me> (https://github.com/iambhvsh)",
@@ -9,18 +9,43 @@
     "type": "git",
     "url": "https://github.com/iambhvsh/scroxy.git"
   },
+  "homepage": "https://github.com/iambhvsh/scroxy#readme",
+  "bugs": {
+    "url": "https://github.com/iambhvsh/scroxy/issues"
+  },
+  "keywords": [
+    "scrobble",
+    "cloudflare-workers",
+    "durable-objects",
+    "webhook",
+    "music",
+    "now-playing"
+  ],
   "type": "module",
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --env \"\"",
+    "deploy:staging": "wrangler deploy --env staging",
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "test": "node --test \"tests/unit/*.test.ts\" \"tests/*.test.ts\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90 \"tests/unit/*.test.ts\" \"tests/*.test.ts\"",
+    "test:e2e": "node --test --test-timeout=180000 \"tests/e2e/*.test.ts\"",
+    "openapi:lint": "redocly lint docs/openapi.yaml --max-problems 0",
+    "validate": "pnpm run lint && pnpm run check && pnpm run test:coverage && pnpm run openapi:lint && pnpm run test:e2e"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@cloudflare/workers-types": "^5.20261129.1",
+    "@redocly/cli": "^2.86.0",
     "@types/node": "26.6.11",
+    "ajv": "^8.20.0",
     "typescript": "^5.9.3",
-    "wrangler": "^4.170.0"
+    "wrangler": "^4.170.0",
+    "yaml": "^2.9.1"
   },
   "engines": {
     "node": ">=24"

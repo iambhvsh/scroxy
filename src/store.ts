@@ -1,16 +1,37 @@
 import { parsePositiveInt } from './sanitize.ts';
-import type { Activity, Env, StoredState, Track, TrackRef, WebhookInput } from './types.ts';
+import type { Activity, Env, LiveTrack, StoredState, Track, TrackRef, WebhookInput } from './types.ts';
 
 const DEFAULT_NOW_PLAYING_TTL = 300;
 const MIN_NOW_PLAYING_TTL = 60;
 const MAX_NOW_PLAYING_TTL = 1800;
 
-const memoryState = new Map<string, StoredState>();
-const MEMORY_KEY = 'default';
-
 export interface ScrobbleStore {
-  getActivity(now?: number): Promise<Activity>;
-  applyEvent(input: WebhookInput, now?: number): Promise<Activity>;
+  getActivity(): Promise<Activity>;
+  applyEvent(input: WebhookInput): Promise<Activity>;
+}
+
+export function emptyState(): StoredState {
+  return { nowPlaying: null, lastPlayed: null };
+}
+
+function isTrack(value: unknown): value is Track {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.name === 'string' && typeof v.artist === 'string';
+}
+
+function isLiveTrack(value: unknown): value is LiveTrack {
+  return isTrack(value) && typeof (value as unknown as Record<string, unknown>).expiresAt === 'number';
+}
+
+/** Coerce whatever storage returns into a valid state. Corrupt or foreign data becomes empty. */
+export function normalizeState(raw: unknown): StoredState {
+  if (typeof raw !== 'object' || raw === null) return emptyState();
+  const v = raw as Record<string, unknown>;
+  return {
+    nowPlaying: isLiveTrack(v.nowPlaying) ? v.nowPlaying : null,
+    lastPlayed: isTrack(v.lastPlayed) ? v.lastPlayed : null,
+  };
 }
 
 export function toPublicActivity(state: StoredState, now: number): Activity {
@@ -35,10 +56,7 @@ export function toPublicActivity(state: StoredState, now: number): Activity {
 }
 
 function isSameTrack(a: TrackRef, b: TrackRef): boolean {
-  return (
-    a.name.toLowerCase() === b.name.toLowerCase() &&
-    a.artist.toLowerCase() === b.artist.toLowerCase()
-  );
+  return a.name.toLowerCase() === b.name.toLowerCase() && a.artist.toLowerCase() === b.artist.toLowerCase();
 }
 
 function computeExpiry(input: WebhookInput, env: Env, now: number): number {
@@ -48,13 +66,8 @@ function computeExpiry(input: WebhookInput, env: Env, now: number): number {
   return now + clampedSec * 1000;
 }
 
-/** Apply a scrobble event to the current state. */
-export function applyStateEvent(
-  state: StoredState,
-  input: WebhookInput,
-  env: Env,
-  now: number
-): StoredState {
+/** Pure state transition: (state, event) -> next state. No I/O, so it is trivially testable. */
+export function applyStateEvent(state: StoredState, input: WebhookInput, env: Env, now: number): StoredState {
   const next: StoredState = {
     nowPlaying: state.nowPlaying,
     lastPlayed: state.lastPlayed,
@@ -93,35 +106,18 @@ async function callDurableObject(
   return (await res.json()) as Activity;
 }
 
-/** Use the Durable Object in production and in-memory state in tests. */
+/** Store backed by the `ScroxyState` Durable Object. Callers must check the binding first. */
 export function createStore(env: Env): ScrobbleStore {
-  if (env.SCROXY_DO) {
-    const ns = env.SCROXY_DO;
-    return {
-      getActivity(): Promise<Activity> {
-        return callDurableObject(ns, '/');
-      },
-      applyEvent(input: WebhookInput): Promise<Activity> {
-        return callDurableObject(ns, '/event', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
-        });
-      },
-    };
-  }
+  const ns = env.SCROXY_DO;
+  if (!ns) throw new Error('SCROXY_DO binding is not configured');
 
   return {
-    async getActivity(now = Date.now()): Promise<Activity> {
-      const state = memoryState.get(MEMORY_KEY) ?? { nowPlaying: null, lastPlayed: null };
-      return toPublicActivity(state, now);
-    },
-
-    async applyEvent(input: WebhookInput, now = Date.now()): Promise<Activity> {
-      const current = memoryState.get(MEMORY_KEY) ?? { nowPlaying: null, lastPlayed: null };
-      const next = applyStateEvent(current, input, env, now);
-      memoryState.set(MEMORY_KEY, next);
-      return toPublicActivity(next, now);
-    },
+    getActivity: () => callDurableObject(ns, '/'),
+    applyEvent: (input) =>
+      callDurableObject(ns, '/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
   };
 }

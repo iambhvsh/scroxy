@@ -1,0 +1,58 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy and smoke test
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Configure required reviewers on the "production" environment in repository settings.
+    environment: ${{ inputs.environment || 'production' }}
+    env:
+      TARGET: ${{ inputs.environment || 'production' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SCROXY_URL: ${{ vars.SCROXY_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Deploy
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            pnpm exec wrangler deploy --env ""
+          else
+            pnpm exec wrangler deploy --env staging
+          fi
+      - name: Smoke test /v1/ready
+        run: |
+          test -n "$SCROXY_URL" || { echo "Set the SCROXY_URL environment variable to enable the smoke test"; exit 1; }
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "$SCROXY_URL/v1/ready"

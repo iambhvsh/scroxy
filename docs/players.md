@@ -5,40 +5,77 @@ Add `scroxy` webhook support to a music or YouTube client with a single `POST` r
 ## Request
 
 ```text
-POST <worker-url>/scrobble
+POST <worker-url>/v1/scrobble
 Authorization: Bearer <WEBHOOK_SECRET>
 Content-Type: application/json
 ```
 
-`x-webhook-secret: <WEBHOOK_SECRET>` is also accepted instead of `Authorization`.
+`x-webhook-secret: <WEBHOOK_SECRET>` is also accepted instead of `Authorization`. If both are sent, the header wins. The unversioned `/scrobble`, `/webhook` and `/` paths remain supported.
+
+## Reliability tips for client authors
+
+- Send a `playing` event when a track starts and a `scrobble` when it finishes. Events may arrive in either order or at the same instant; scroxy applies each atomically.
+- Send `stopped` or `paused` with the track's `name` and `artist` when you can. A late `stopped` for an old track will then never clear a newer one.
+- Retry on `5xx` and `429` with backoff, honouring `Retry-After`. Do not retry `400`, `401` or `413`.
+- Send a stable `x-request-id` (`[A-Za-z0-9._-]`, up to 64 characters) to correlate your logs with the server's.
+- Keep bodies under 16 KiB.
 
 ## Events
 
-| Event | Aliases | Effect |
-| --- | --- | --- |
-| `playing` | `now_playing`, `nowPlaying`, `play` | Sets `nowPlaying` (`isLive: true`) with auto-expiry |
+| Event      | Aliases                                     | Effect                                                |
+| ---------- | ------------------------------------------- | ----------------------------------------------------- |
+| `playing`  | `now_playing`, `nowPlaying`, `play`         | Sets `nowPlaying` (`isLive: true`) with auto-expiry   |
 | `scrobble` | `played`, `completed`, `finish`, `finished` | Records `lastPlayed` and clears matching `nowPlaying` |
-| `paused` | `pause` | Clears `nowPlaying` |
-| `stopped` | `stop` | Clears `nowPlaying` |
+| `paused`   | `pause`                                     | Clears `nowPlaying`                                   |
+| `stopped`  | `stop`                                      | Clears `nowPlaying`                                   |
 
 ## Accepted Payload Fields
 
 Send flat JSON or wrap track fields inside `track: { ... }`:
 
-| Field | Accepted Keys | Notes |
-| --- | --- | --- |
-| Title | `name`, `title`, `track` (string) | Required for `playing` / `scrobble` |
-| Artist | `artist`, `artistName`, `author`, `channel`, `uploader`, `artists` (`string[]` or `{ name }[]`) | Required for `playing` / `scrobble` |
-| Album | `album`, `albumName` | Optional |
-| Artwork | `artworkUrl`, `artwork`, `thumbnailUrl`, `thumbnail`, `coverUrl`, `cover`, `image`, `thumbnails` (`string[]` or `{ url }[]`) | HTTPS only |
-| Track URL | `url`, `trackUrl`, `videoUrl`, `link`, `videoId` | HTTPS only; 11-char `videoId` maps to `music.youtube.com` |
-| Duration | `durationSec`, `duration`, `durationMs`, `lengthSeconds` | `durationMs` is in milliseconds; all others are in seconds |
-| Timestamp | `date`, `timestamp`, `playedAt` | ISO-8601 or Unix epoch; defaults to server time |
+| Field     | Accepted Keys                                                                                                                | Notes                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Title     | `name`, `title`, `track` (string)                                                                                            | Required for `playing` / `scrobble`                        |
+| Artist    | `artist`, `artistName`, `author`, `channel`, `uploader`, `artists` (`string[]` or `{ name }[]`)                              | Required for `playing` / `scrobble`                        |
+| Album     | `album`, `albumName`                                                                                                         | Optional                                                   |
+| Artwork   | `artworkUrl`, `artwork`, `thumbnailUrl`, `thumbnail`, `coverUrl`, `cover`, `image`, `thumbnails` (`string[]` or `{ url }[]`) | HTTPS only                                                 |
+| Track URL | `url`, `trackUrl`, `videoUrl`, `link`, `videoId`                                                                             | HTTPS only; 11-char `videoId` maps to `music.youtube.com`  |
+| Duration  | `durationSec`, `duration`, `durationMs`, `lengthSeconds`                                                                     | `durationMs` is in milliseconds; all others are in seconds |
+| Timestamp | `date`, `timestamp`, `playedAt`                                                                                              | ISO-8601 or Unix epoch; defaults to server time            |
 
-## Example (YouTube / Music Client)
+## Examples
+
+### Kotlin (Android / OkHttp)
+
+```kotlin
+val client = OkHttpClient()
+val json = """
+  {
+    "event": "playing",
+    "title": "${item.title}",
+    "author": "${item.channelName}",
+    "album": "${item.albumName}",
+    "thumbnail": "${item.thumbnailUrl}",
+    "videoId": "${item.videoId}",
+    "durationMs": ${item.durationMs}
+  }
+""".trimIndent()
+
+val request = Request.Builder()
+  .url("$webhookUrl/v1/scrobble")
+  .addHeader("Authorization", "Bearer $webhookSecret")
+  .post(json.toRequestBody("application/json".toMediaType()))
+  .build()
+
+client.newCall(request).execute().use { response ->
+  // handle response
+}
+```
+
+### TypeScript / JavaScript
 
 ```ts
-await fetch(`${webhookUrl}/scrobble`, {
+await fetch(`${webhookUrl}/v1/scrobble`, {
   method: 'POST',
   headers: {
     Authorization: `Bearer ${webhookSecret}`,

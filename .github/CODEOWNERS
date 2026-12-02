@@ -1,0 +1,13 @@
+# Default owner for everything
+*                         @iambhvsh
+
+# Security-sensitive code and policy always need the owner's review
+/src/auth.ts              @iambhvsh
+/src/cors.ts              @iambhvsh
+/src/sanitize.ts          @iambhvsh
+/src/validate.ts          @iambhvsh
+/src/durable.ts           @iambhvsh
+/wrangler.jsonc           @iambhvsh
+/.github/                 @iambhvsh
+/SECURITY.md              @iambhvsh
+/docs/threat-model.md     @iambhvsh

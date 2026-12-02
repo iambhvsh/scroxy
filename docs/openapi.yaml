@@ -1,0 +1,359 @@
+openapi: 3.1.0
+info:
+  title: Scroxy API
+  version: 1.1.0
+  summary: Webhook-to-"now playing" bridge running on Cloudflare Workers.
+  description: |
+    Music players send playback events (`playing`, `scrobble`, `paused`, `stopped`) to `POST /v1/scrobble`.
+    Anyone can read the resulting public activity from `GET /v1/activity`.
+
+    `/v1/*` is the stable, versioned contract. The unversioned paths (`/scrobble`, `/activity`, `/health`,
+    `/ready`, `/webhook`, and `/`) are permanent aliases kept for existing players.
+
+    Every response carries `X-Request-Id`. Quote it when reporting a problem.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://{host}
+    variables:
+      host:
+        default: scroxy.example.workers.dev
+tags:
+  - name: Activity
+    description: Public read access to the current and last-played track.
+  - name: Ingest
+    description: Authenticated endpoints that music players post playback events to.
+  - name: Operations
+    description: Liveness and readiness probes for monitoring.
+paths:
+  /v1/activity:
+    $ref: "#/components/pathItems/Activity"
+  /activity:
+    $ref: "#/components/pathItems/Activity"
+  /v1/scrobble:
+    $ref: "#/components/pathItems/Scrobble"
+  /scrobble:
+    $ref: "#/components/pathItems/Scrobble"
+  /webhook:
+    $ref: "#/components/pathItems/Scrobble"
+  /v1/health:
+    $ref: "#/components/pathItems/Health"
+  /health:
+    $ref: "#/components/pathItems/Health"
+  /v1/ready:
+    $ref: "#/components/pathItems/Ready"
+  /ready:
+    $ref: "#/components/pathItems/Ready"
+  /:
+    get:
+      operationId: getActivityRoot
+      tags: [Activity]
+      summary: Alias of GET /v1/activity
+      security:
+        - {}
+        - ProxySecret: []
+      responses:
+        "200":
+          $ref: "#/components/responses/ActivityOk"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: scrobbleRoot
+      tags: [Ingest]
+      summary: Alias of POST /v1/scrobble
+      security:
+        - WebhookBearer: []
+        - WebhookHeader: []
+      requestBody:
+        $ref: "#/components/requestBodies/ScrobbleEvent"
+      responses:
+        "200":
+          $ref: "#/components/responses/ScrobbleOk"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+components:
+  pathItems:
+    Activity:
+      get:
+        operationId: getActivity
+        tags: [Activity]
+        summary: Read current activity
+        description: |
+          Returns the track playing now (if any) and the last completed track.
+          Public by default and cached at the edge (`CACHE_TTL_SECONDS`, default 15s).
+          When the deployment sets `PROXY_SECRET`, the `x-proxy-secret` header is required and the response is never cached.
+        security:
+          - {}
+          - ProxySecret: []
+        responses:
+          "200":
+            $ref: "#/components/responses/ActivityOk"
+          "401":
+            $ref: "#/components/responses/Error"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            $ref: "#/components/responses/Error"
+    Scrobble:
+      post:
+        operationId: scrobble
+        tags: [Ingest]
+        summary: Submit a playback event
+        description: |
+          Accepts many player dialects (see docs/players.md). `event` defaults to `scrobble`.
+          Maximum body size is 16 KiB (measured in bytes).
+        security:
+          - WebhookBearer: []
+          - WebhookHeader: []
+        requestBody:
+          $ref: "#/components/requestBodies/ScrobbleEvent"
+        responses:
+          "200":
+            $ref: "#/components/responses/ScrobbleOk"
+          "400":
+            $ref: "#/components/responses/Error"
+          "401":
+            $ref: "#/components/responses/Error"
+          "413":
+            $ref: "#/components/responses/Error"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            $ref: "#/components/responses/Error"
+    Health:
+      get:
+        operationId: getHealth
+        tags: [Operations]
+        summary: Liveness probe
+        description: Always 200 while the worker is running. Exempt from rate limiting. Does not touch storage.
+        security:
+          - {}
+        responses:
+          "200":
+            description: Worker is alive.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [ok]
+                  properties:
+                    ok:
+                      const: true
+          "403":
+            $ref: "#/components/responses/Error"
+    Ready:
+      get:
+        operationId: getReady
+        tags: [Operations]
+        summary: Readiness probe
+        description: |
+          Verifies configuration and that the Durable Object is reachable.
+          Use this for uptime monitoring. Returns 503 when the worker cannot actually serve traffic.
+        security:
+          - {}
+        responses:
+          "200":
+            description: Ready to serve.
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/Readiness"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            description: Not ready.
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/Readiness"
+  securitySchemes:
+    WebhookBearer:
+      type: http
+      scheme: bearer
+      description: The `WEBHOOK_SECRET` as a Bearer token.
+    WebhookHeader:
+      type: apiKey
+      in: header
+      name: x-webhook-secret
+      description: The `WEBHOOK_SECRET`. Takes precedence over `Authorization` when both are sent.
+    ProxySecret:
+      type: apiKey
+      in: header
+      name: x-proxy-secret
+      description: The `PROXY_SECRET`, required for reads only when the deployment sets it.
+  headers:
+    RequestId:
+      description: Correlation ID for this request. An inbound `x-request-id` matching `[A-Za-z0-9._-]{1,64}` is reused.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds until the rate-limit window resets.
+      schema:
+        type: integer
+  requestBodies:
+    ScrobbleEvent:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ScrobbleEvent"
+          examples:
+            playing:
+              value: { event: playing, name: Song, artist: Artist, durationSec: 215 }
+            scrobble:
+              value: { event: scrobble, name: Song, artist: Artist, timestamp: 1714557600 }
+            stopped:
+              value: { event: stopped }
+  responses:
+    ActivityOk:
+      description: Current activity.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Activity"
+    ScrobbleOk:
+      description: Event applied. Body is the activity after the event.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Activity"
+              - type: object
+                required: [ok]
+                properties:
+                  ok:
+                    const: true
+    Error:
+      description: Error. The body always has an `error` message; 500s also include `requestId`.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Track:
+      type: object
+      required: [name, artist, album, date, url, artworkUrl, isLive]
+      properties:
+        name:
+          type: string
+          maxLength: 300
+        artist:
+          type: string
+          maxLength: 300
+        album:
+          type: string
+          maxLength: 300
+        date:
+          type: string
+          description: ISO-8601 time the track finished. Empty for live tracks.
+        url:
+          type: string
+          description: HTTPS link to the track, or empty.
+        artworkUrl:
+          type: string
+          description: HTTPS image URL, or empty.
+        isLive:
+          type: boolean
+    Activity:
+      type: object
+      required: [nowPlaying, lastPlayed]
+      properties:
+        nowPlaying:
+          oneOf:
+            - $ref: "#/components/schemas/Track"
+            - type: "null"
+        lastPlayed:
+          oneOf:
+            - $ref: "#/components/schemas/Track"
+            - type: "null"
+    ScrobbleEvent:
+      type: object
+      description: |
+        Field names are intentionally flexible (`name`/`title`, `artist`/`author`/`channel`, `durationSec`/`durationMs`, ...).
+        `durationMs` is milliseconds; `durationSec`, `duration` and `lengthSeconds` are seconds.
+      properties:
+        event:
+          type: string
+          enum:
+            [
+              playing,
+              now_playing,
+              nowplaying,
+              play,
+              scrobble,
+              played,
+              completed,
+              finish,
+              finished,
+              paused,
+              pause,
+              stopped,
+              stop,
+            ]
+        name:
+          type: string
+        artist:
+          type: string
+        album:
+          type: string
+        url:
+          type: string
+        artworkUrl:
+          type: string
+        durationSec:
+          type: number
+        durationMs:
+          type: number
+        timestamp:
+          type: [number, string]
+        track:
+          type: object
+          description: Optional nested track object using the same fields.
+    Readiness:
+      type: object
+      required: [ok, checks]
+      properties:
+        ok:
+          type: boolean
+        checks:
+          type: object
+          required: [webhookSecret, durableObject]
+          properties:
+            webhookSecret:
+              enum: [ok, missing]
+            durableObject:
+              enum: [ok, missing, error]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        requestId:
+          type: string
+        rateLimited:
+          type: boolean

@@ -2,6 +2,10 @@ allowBuilds:
   esbuild: true
   workerd: true
 minimumReleaseAgeExclude:
-  - '@cloudflare/workers-utils@0.60.0'
+  - "@cloudflare/workers-utils@0.60.0"
   - miniflare@5.20261129.0-beta
   - wrangler@4.170.0
+# Security: wrangler -> miniflare pulls in `ws`. Versions below 8.23.0 have a memory-exhaustion DoS (GHSA-37g9-w4hg-h9qr).
+# Dev-tooling only (never bundled into the Worker), but pinned so the CI audit gate stays green.
+overrides:
+  ws: ">=8.23.0"

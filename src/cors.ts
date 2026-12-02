@@ -1,5 +1,8 @@
 import type { Env } from './types.ts';
 
+const EXPOSED_HEADERS =
+  'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Cache';
+
 function isAllowedHostPattern(hostname: string, patternHost: string): boolean {
   if (!patternHost.startsWith('*.')) return hostname === patternHost;
   const suffix = patternHost.slice(1); // ".example.com"
@@ -44,6 +47,7 @@ export function resolveCors(
         'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-proxy-secret, x-webhook-secret',
         'Access-Control-Max-Age': '86400',
+        'Access-Control-Expose-Headers': EXPOSED_HEADERS,
       },
     };
   }
@@ -76,6 +80,7 @@ export function resolveCors(
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-proxy-secret, x-webhook-secret',
       'Access-Control-Max-Age': '86400',
+      'Access-Control-Expose-Headers': EXPOSED_HEADERS,
       Vary: 'Origin',
     },
   };
