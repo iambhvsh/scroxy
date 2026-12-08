@@ -38,13 +38,13 @@
     "validate": "pnpm run lint && pnpm run check && pnpm run test:coverage && pnpm run openapi:lint && pnpm run test:e2e"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@cloudflare/workers-types": "^5.20261129.1",
-    "@redocly/cli": "^2.86.0",
+    "@biomejs/biome": "2.6.10",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@redocly/cli": "^2.87.0",
     "@types/node": "26.6.11",
     "ajv": "^8.20.0",
     "typescript": "^7.0.2",
-    "wrangler": "^4.170.0",
+    "wrangler": "^4.171.0",
     "yaml": "^2.9.1"
   },
   "engines": {
