@@ -4,7 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   "durable_objects": {
     "bindings": [{ "name": "SCROXY_DO", "class_name": "ScroxyState" }]
@@ -20,7 +23,7 @@
   "vars": {
     "ENVIRONMENT": "production",
     "LOG_LEVEL": "info",
-    "ALLOWED_ORIGIN": "*",
+    "ALLOWED_ORIGIN": "https://iambhvsh.in,https://*.iambhvsh.in",
     "CACHE_TTL_SECONDS": "15",
     "NOW_PLAYING_TTL_SECONDS": "300",
     "RATE_LIMIT_MAX": "60",
@@ -43,7 +46,7 @@
       "vars": {
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "debug",
-        "ALLOWED_ORIGIN": "*",
+        "ALLOWED_ORIGIN": "https://iambhvsh.in,https://*.iambhvsh.in",
         "CACHE_TTL_SECONDS": "15",
         "NOW_PLAYING_TTL_SECONDS": "300",
         "RATE_LIMIT_MAX": "60",

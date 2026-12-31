@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Scroxy API
-  version: 1.1.0
+  version: 1.2.0
   summary: Webhook-to-"now playing" bridge running on Cloudflare Workers.
   description: |
     Music players send playback events (`playing`, `scrobble`, `paused`, `stopped`) to `POST /v1/scrobble`.
@@ -9,6 +9,8 @@ info:
 
     `/v1/*` is the stable, versioned contract. The unversioned paths (`/scrobble`, `/activity`, `/health`,
     `/ready`, `/webhook`, and `/`) are permanent aliases kept for existing players.
+    ListenBrainz-compatible (`/apis/listenbrainz/1/*`) and Last.fm AudioScrobbler 2.0 (`/2.0`) endpoints
+    are also supported, all authenticating strictly with `WEBHOOK_SECRET`.
 
     Every response carries `X-Request-Id`. Quote it when reporting a problem.
   license:
@@ -45,6 +47,12 @@ paths:
     $ref: "#/components/pathItems/Ready"
   /ready:
     $ref: "#/components/pathItems/Ready"
+  /apis/listenbrainz/1/validate-token:
+    $ref: "#/components/pathItems/ListenBrainzValidate"
+  /apis/listenbrainz/1/submit-listens:
+    $ref: "#/components/pathItems/ListenBrainzSubmit"
+  /2.0:
+    $ref: "#/components/pathItems/LastFm"
   /:
     get:
       operationId: getActivityRoot
@@ -179,11 +187,115 @@ components:
               application/json:
                 schema:
                   $ref: "#/components/schemas/Readiness"
+    ListenBrainzValidate:
+      get:
+        operationId: validateListenBrainzToken
+        tags: [Ingest]
+        summary: Validate a ListenBrainz token
+        description: ListenBrainz-compatible token check reusing `WEBHOOK_SECRET`. Accepts `Authorization` (`Token`, `Bearer`, or raw token), `x-webhook-secret`, or the `?token=` query parameter (never logged).
+        security:
+          - ListenBrainzToken: []
+          - WebhookHeader: []
+        parameters:
+          - name: token
+            in: query
+            required: false
+            description: Optional ListenBrainz user token when headers are not sent.
+            schema:
+              type: string
+        responses:
+          "200":
+            description: Token is valid.
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/ListenBrainzTokenResponse"
+          "401":
+            description: Token is invalid or missing.
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/ListenBrainzTokenResponse"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            $ref: "#/components/responses/Error"
+    ListenBrainzSubmit:
+      post:
+        operationId: submitListenBrainzListens
+        tags: [Ingest]
+        summary: Submit ListenBrainz listens
+        description: |
+          Accepts `playing_now`, `single`, and `import` payloads from ListenBrainz-compatible clients.
+          Maximum body size is 16 KiB (measured in bytes).
+        security:
+          - ListenBrainzToken: []
+          - WebhookHeader: []
+        requestBody:
+          $ref: "#/components/requestBodies/ListenBrainzSubmit"
+        responses:
+          "200":
+            description: Listens accepted.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [status]
+                  properties:
+                    status:
+                      const: ok
+          "400":
+            $ref: "#/components/responses/Error"
+          "401":
+            $ref: "#/components/responses/Error"
+          "413":
+            $ref: "#/components/responses/Error"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            $ref: "#/components/responses/Error"
+    LastFm:
+      post:
+        operationId: lastFmApi
+        tags: [Ingest]
+        summary: AudioScrobbler 2.0 (Last.fm) compatible endpoint
+        description: |
+          Accepts `application/x-www-form-urlencoded` bodies (and query parameters) for `track.updateNowPlaying`,
+          `track.scrobble` (single or indexed batch up to 50), `track.love`, `track.unlove`,
+          `auth.getMobileSession`, `auth.getSession`, and `user.getInfo`.
+          Authenticate with `WEBHOOK_SECRET` via `x-webhook-secret`, `Authorization: Bearer <WEBHOOK_SECRET>`, or session key `sk` (never `api_key`).
+        security:
+          - WebhookBearer: []
+          - WebhookHeader: []
+        requestBody:
+          $ref: "#/components/requestBodies/LastFmRequest"
+        responses:
+          "200":
+            description: Method result as JSON.
+            content:
+              application/json:
+                schema:
+                  type: object
+          "400":
+            $ref: "#/components/responses/LastFmError"
+          "401":
+            $ref: "#/components/responses/LastFmError"
+          "413":
+            $ref: "#/components/responses/Error"
+          "429":
+            $ref: "#/components/responses/Error"
+          "503":
+            $ref: "#/components/responses/Error"
   securitySchemes:
     WebhookBearer:
       type: http
       scheme: bearer
       description: The `WEBHOOK_SECRET` as a Bearer token.
+    ListenBrainzToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: The `WEBHOOK_SECRET` formatted as `Token <WEBHOOK_SECRET>`.
     WebhookHeader:
       type: apiKey
       in: header
@@ -217,6 +329,61 @@ components:
               value: { event: scrobble, name: Song, artist: Artist, timestamp: 1714557600 }
             stopped:
               value: { event: stopped }
+    ListenBrainzSubmit:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [listen_type, payload]
+            properties:
+              listen_type:
+                type: string
+                enum: [playing_now, single, import]
+              payload:
+                type: array
+                items:
+                  type: object
+          examples:
+            playing_now:
+              value:
+                listen_type: playing_now
+                payload:
+                  - track_metadata:
+                      artist_name: Artist
+                      track_name: Song
+                      release_name: Album
+                      additional_info:
+                        duration_ms: 215000
+            single:
+              value:
+                listen_type: single
+                payload:
+                  - listened_at: 1714557600
+                    track_metadata:
+                      artist_name: Artist
+                      track_name: Song
+    LastFmRequest:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            properties:
+              method:
+                type: string
+              sk:
+                type: string
+              track:
+                type: string
+              artist:
+                type: string
+              album:
+                type: string
+              duration:
+                type: string
+              timestamp:
+                type: string
   responses:
     ActivityOk:
       description: Current activity.
@@ -253,6 +420,21 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    LastFmError:
+      description: Last.fm-style error with numeric code and message.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message]
+            properties:
+              error:
+                type: integer
+              message:
+                type: string
   schemas:
     Track:
       type: object
@@ -347,6 +529,18 @@ components:
               enum: [ok, missing]
             durableObject:
               enum: [ok, missing, error]
+    ListenBrainzTokenResponse:
+      type: object
+      required: [code, message, valid]
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+        valid:
+          type: boolean
+        user_name:
+          type: string
     Error:
       type: object
       required: [error]

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+
+- ListenBrainz-compatible endpoints: `GET /apis/listenbrainz/1/validate-token` (supports `Authorization: Token`/`Bearer`/raw, `x-webhook-secret`, and `?token=` per ListenBrainz spec) and `POST /apis/listenbrainz/1/submit-listens` (header auth only).
+- Last.fm AudioScrobbler 2.0 compatible endpoint: `POST /2.0`, supporting `track.updateNowPlaying`, `track.scrobble` (single or indexed batch up to 50), `track.love`, `track.unlove`, `auth.getMobileSession`, `auth.getSession`, and `user.getInfo`, authenticating strictly with `WEBHOOK_SECRET` via `x-webhook-secret`, `Authorization: Bearer <WEBHOOK_SECRET>`, or session key `sk` (never `api_key`).
+- `observability.traces.enabled: true` in `wrangler.jsonc`.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

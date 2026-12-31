@@ -49,12 +49,15 @@ Clone https://github.com/iambhvsh/scroxy, read AGENTS.md and docs/setup.md, inst
 Full contract: [docs/openapi.yaml](docs/openapi.yaml). `/v1/*` is the stable surface; the unversioned paths are
 permanent aliases for existing players.
 
-| Method | Path                                          | Auth                    | Purpose                                           |
-| ------ | --------------------------------------------- | ----------------------- | ------------------------------------------------- |
-| `POST` | `/v1/scrobble` (`/scrobble`, `/webhook`, `/`) | `WEBHOOK_SECRET`        | Record `playing`, `scrobble`, `paused`, `stopped` |
-| `GET`  | `/v1/activity` (`/activity`, `/`)             | none, or `PROXY_SECRET` | Returns `{ nowPlaying, lastPlayed }`              |
-| `GET`  | `/v1/health` (`/health`)                      | none                    | Liveness. Always `200` while the worker runs      |
-| `GET`  | `/v1/ready` (`/ready`)                        | none                    | Readiness. `503` if it cannot serve traffic       |
+| Method | Path                                          | Auth                    | Purpose                                                    |
+| ------ | --------------------------------------------- | ----------------------- | ---------------------------------------------------------- |
+| `POST` | `/v1/scrobble` (`/scrobble`, `/webhook`, `/`) | `WEBHOOK_SECRET`        | Record `playing`, `scrobble`, `paused`, `stopped`          |
+| `GET`  | `/apis/listenbrainz/1/validate-token`         | `Token WEBHOOK_SECRET`  | ListenBrainz token validation                              |
+| `POST` | `/apis/listenbrainz/1/submit-listens`         | `Token WEBHOOK_SECRET`  | ListenBrainz `playing_now`, `single`, and `import` submits |
+| `POST` | `/2.0`                                        | `WEBHOOK_SECRET`        | Last.fm AudioScrobbler 2.0 compatible endpoint             |
+| `GET`  | `/v1/activity` (`/activity`, `/`)             | none, or `PROXY_SECRET` | Returns `{ nowPlaying, lastPlayed }`                       |
+| `GET`  | `/v1/health` (`/health`)                      | none                    | Liveness. Always `200` while the worker runs               |
+| `GET`  | `/v1/ready` (`/ready`)                        | none                    | Readiness. `503` if it cannot serve traffic                |
 
 `HEAD` is supported on all `GET` routes. Every response includes `X-Request-Id`; quote it when reporting problems.
 Authenticate with `Authorization: Bearer <secret>` or the `x-webhook-secret` header.

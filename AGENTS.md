@@ -11,6 +11,8 @@
 - `src/store.ts` — Pure state transitions, state normalization, and the Durable Object client
 - `src/auth.ts` — Constant-time secret verification
 - `src/validate.ts` — Webhook payload validation and normalization
+- `src/listenbrainz.ts` — ListenBrainz `submit-listens` parser and response types
+- `src/lastfm.ts` — Last.fm AudioScrobbler 2.0 parser and response types
 - `src/limiter.ts` — Per-IP rate limiter (`RATE_LIMITER` binding, edge-cache fallback, fails open)
 - `src/cache.ts` — Edge Cache API helpers (cache-aside, invalidate on write)
 - `src/cors.ts` — Origin and wildcard-subdomain CORS handling

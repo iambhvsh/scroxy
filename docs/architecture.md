@@ -13,18 +13,20 @@ flowchart LR
   end
 ```
 
-| Component         | File              | Responsibility                                                                   |
-| ----------------- | ----------------- | -------------------------------------------------------------------------------- |
-| Entrypoint        | `src/index.ts`    | Request ID, structured request log, global error boundary, standard headers      |
-| Router            | `src/router.ts`   | Route table, rate limiting, handlers (`activity`, `scrobble`, `health`, `ready`) |
-| Durable Object    | `src/durable.ts`  | Single-writer state, serialized read-modify-write                                |
-| State transitions | `src/store.ts`    | Pure `(state, event) -> state` logic and the Durable Object client               |
-| Validation        | `src/validate.ts` | Accepts many player dialects, normalizes to one `WebhookInput`                   |
-| Sanitization      | `src/sanitize.ts` | Length caps, HTTPS-only URLs, date normalization                                 |
-| Auth              | `src/auth.ts`     | Constant-time secret comparison                                                  |
-| CORS              | `src/cors.ts`     | Strict origin parsing, wildcard subdomains                                       |
-| Rate limiter      | `src/limiter.ts`  | Native binding, with a best-effort fallback                                      |
-| Edge cache        | `src/cache.ts`    | Cache-aside for public reads, invalidated on write                               |
+| Component         | File                  | Responsibility                                                                   |
+| ----------------- | --------------------- | -------------------------------------------------------------------------------- |
+| Entrypoint        | `src/index.ts`        | Request ID, structured request log, global error boundary, standard headers      |
+| Router            | `src/router.ts`       | Route table, rate limiting, handlers (`activity`, `scrobble`, `health`, `ready`) |
+| Durable Object    | `src/durable.ts`      | Single-writer state, serialized read-modify-write                                |
+| State transitions | `src/store.ts`        | Pure `(state, event) -> state` logic and the Durable Object client               |
+| Validation        | `src/validate.ts`     | Accepts many player dialects, normalizes to one `WebhookInput`                   |
+| ListenBrainz      | `src/listenbrainz.ts` | Parses ListenBrainz `submit-listens` payloads into `WebhookInput` events         |
+| Last.fm           | `src/lastfm.ts`       | Parses Last.fm AudioScrobbler 2.0 form payloads into `WebhookInput` events       |
+| Sanitization      | `src/sanitize.ts`     | Length caps, HTTPS-only URLs, date normalization                                 |
+| Auth              | `src/auth.ts`         | Constant-time secret comparison                                                  |
+| CORS              | `src/cors.ts`         | Strict origin parsing, wildcard subdomains                                       |
+| Rate limiter      | `src/limiter.ts`      | Native binding, with a best-effort fallback                                      |
+| Edge cache        | `src/cache.ts`        | Cache-aside for public reads, invalidated on write                               |
 
 ## Request lifecycle
 

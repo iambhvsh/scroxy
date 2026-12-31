@@ -92,3 +92,27 @@ await fetch(`${webhookUrl}/v1/scrobble`, {
   }),
 });
 ```
+
+## ListenBrainz-Compatible Clients
+
+Clients that support a custom ListenBrainz server URL (for example Maloja/Koito-compatible YouTube Music apps) can point directly at `scroxy`:
+
+- **Server URL:** `https://<worker-url>/apis/listenbrainz`
+- **Token:** your `WEBHOOK_SECRET` (accepted via `Authorization: Token <WEBHOOK_SECRET>`, `Authorization: Bearer <WEBHOOK_SECRET>`, raw `Authorization: <WEBHOOK_SECRET>`, `x-webhook-secret`, or `?token=<WEBHOOK_SECRET>` on `validate-token` only)
+
+Supported endpoints:
+
+- `GET /apis/listenbrainz/1/validate-token` — validates the token and returns `{ code: 200, message: "Token valid.", valid: true, user_name: "scroxy" }`
+- `POST /apis/listenbrainz/1/submit-listens` — accepts `playing_now`, `single`, and `import` payloads
+
+## Last.fm (AudioScrobbler 2.0) Clients
+
+Clients that support a custom Last.fm API endpoint can send `application/x-www-form-urlencoded` `POST` requests to `https://<worker-url>/2.0`, authenticating with `WEBHOOK_SECRET` via `x-webhook-secret`, `Authorization: Bearer <WEBHOOK_SECRET>`, or the `sk` session key parameter (`api_key` is not accepted for authentication).
+
+Supported methods:
+
+- `track.updateNowPlaying` — sets `nowPlaying`
+- `track.scrobble` — records `lastPlayed` (supports single or indexed batch up to 50 tracks)
+- `track.love` / `track.unlove` — acknowledged with `{}`
+- `auth.getMobileSession` / `auth.getSession` — returns a session for `scroxy`
+- `user.getInfo` — returns basic profile info for `scroxy`

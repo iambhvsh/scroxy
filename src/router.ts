@@ -1,8 +1,29 @@
-import { isReadAuthorized, isWebhookAuthorized } from './auth.ts';
+import {
+  isLastFmAuthorized,
+  isListenBrainzAuthorized,
+  isReadAuthorized,
+  isWebhookAuthorized,
+} from './auth.ts';
 import { invalidateCachedActivity, readCachedActivity, writeCachedActivity } from './cache.ts';
 import { handleOptions, resolveCors } from './cors.ts';
 import { jsonResponse } from './http.ts';
+import {
+  buildLastFmNowPlayingResponse,
+  buildLastFmScrobbleResponse,
+  type LastFmErrorResponse,
+  type LastFmSessionResponse,
+  type LastFmUserResponse,
+  parseLastFmNowPlaying,
+  parseLastFmParams,
+  parseLastFmScrobbles,
+  readLastFmMethod,
+} from './lastfm.ts';
 import { checkRateLimit } from './limiter.ts';
+import {
+  type ListenBrainzSubmitResponse,
+  type ListenBrainzTokenResponse,
+  parseListenBrainz,
+} from './listenbrainz.ts';
 import type { Logger } from './log.ts';
 import { parseNonNegativeInt } from './sanitize.ts';
 import { createStore } from './store.ts';
@@ -61,6 +82,15 @@ async function handleReady(rc: RouteContext): Promise<Response> {
   return jsonResponse({ ok, checks }, ok ? 200 : 503, rc.noStore, rc.headOnly);
 }
 
+async function readBoundedBody(request: Request): Promise<string | null> {
+  const contentLength = Number(request.headers.get('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) return null;
+
+  const rawText = await request.text();
+  if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) return null;
+  return rawText;
+}
+
 async function handleScrobble(rc: RouteContext): Promise<Response> {
   const { request, env, ctx } = rc;
 
@@ -74,13 +104,8 @@ async function handleScrobble(rc: RouteContext): Promise<Response> {
     return jsonResponse(BINDING_ERROR, 503, rc.noStore);
   }
 
-  const contentLength = Number(request.headers.get('content-length') ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    return jsonResponse({ error: 'Payload too large' }, 413, rc.noStore);
-  }
-
-  const rawText = await request.text();
-  if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
+  const rawText = await readBoundedBody(request);
+  if (rawText === null) {
     return jsonResponse({ error: 'Payload too large' }, 413, rc.noStore);
   }
 
@@ -97,11 +122,148 @@ async function handleScrobble(rc: RouteContext): Promise<Response> {
   }
 
   const activity = await createStore(env).applyEvent(webhook);
-  rc.log.info('scrobble_applied', { event: webhook.event });
+  rc.log.info('scrobble_applied', { event: webhook.event, protocol: 'webhook' });
 
   // Invalidate (not rewrite) the edge cache so concurrent writes can never leave a partial state cached.
   ctx.waitUntil(invalidateCachedActivity());
   return jsonResponse({ ok: true, ...activity }, 200, rc.noStore);
+}
+
+async function handleListenBrainzValidate(rc: RouteContext): Promise<Response> {
+  const { request, env, headOnly } = rc;
+
+  if (!env.WEBHOOK_SECRET?.trim()) {
+    return jsonResponse({ error: 'WEBHOOK_SECRET is not configured' }, 503, rc.noStore, headOnly);
+  }
+  if (!(await isListenBrainzAuthorized(request, env, true))) {
+    const auth = request.headers.get('authorization')?.trim() ?? '';
+    const scheme = auth ? (/\s/.test(auth) ? (auth.split(/\s+/, 1)[0] ?? 'unknown') : 'raw') : 'none';
+    const hasQueryToken = new URL(request.url).searchParams.has('token');
+    rc.log.warn('listenbrainz_auth_failed', { scheme, hasQueryToken });
+    const body: ListenBrainzTokenResponse = { code: 401, message: 'Token invalid.', valid: false };
+    return jsonResponse(body, 401, rc.noStore, headOnly);
+  }
+  const body: ListenBrainzTokenResponse = {
+    code: 200,
+    message: 'Token valid.',
+    valid: true,
+    user_name: 'scroxy',
+  };
+  return jsonResponse(body, 200, rc.noStore, headOnly);
+}
+
+async function handleListenBrainzSubmit(rc: RouteContext): Promise<Response> {
+  const { request, env, ctx } = rc;
+
+  if (!env.WEBHOOK_SECRET?.trim()) {
+    return jsonResponse({ error: 'WEBHOOK_SECRET is not configured' }, 503, rc.noStore);
+  }
+  if (!(await isListenBrainzAuthorized(request, env))) {
+    return jsonResponse({ error: 'Unauthorized' }, 401, rc.noStore);
+  }
+  if (!env.SCROXY_DO) {
+    return jsonResponse(BINDING_ERROR, 503, rc.noStore);
+  }
+
+  const rawText = await readBoundedBody(request);
+  if (rawText === null) {
+    return jsonResponse({ error: 'Payload too large' }, 413, rc.noStore);
+  }
+
+  let parsedBody: unknown;
+  try {
+    parsedBody = JSON.parse(rawText);
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body' }, 400, rc.noStore);
+  }
+
+  const batch = parseListenBrainz(parsedBody);
+  if (!batch) {
+    return jsonResponse({ error: 'Invalid ListenBrainz payload' }, 400, rc.noStore);
+  }
+
+  const store = createStore(env);
+  for (const event of batch.events) {
+    await store.applyEvent(event);
+  }
+  rc.log.info('scrobble_applied', {
+    event: batch.listenType,
+    protocol: 'listenbrainz',
+    count: batch.events.length,
+  });
+
+  ctx.waitUntil(invalidateCachedActivity());
+  const response: ListenBrainzSubmitResponse = { status: 'ok' };
+  return jsonResponse(response, 200, rc.noStore);
+}
+
+async function handleLastFm(rc: RouteContext): Promise<Response> {
+  const { request, env, ctx } = rc;
+  const secret = env.WEBHOOK_SECRET?.trim();
+
+  if (!secret) {
+    return jsonResponse({ error: 'WEBHOOK_SECRET is not configured' }, 503, rc.noStore);
+  }
+
+  const rawText = await readBoundedBody(request);
+  if (rawText === null) {
+    return jsonResponse({ error: 'Payload too large' }, 413, rc.noStore);
+  }
+
+  const params = parseLastFmParams(new URL(request.url), rawText);
+  if (!(await isLastFmAuthorized(request, params, env))) {
+    const err: LastFmErrorResponse = { error: 9, message: 'Invalid session key' };
+    return jsonResponse(err, 401, rc.noStore);
+  }
+
+  const method = readLastFmMethod(params);
+  if (!method) {
+    const err: LastFmErrorResponse = { error: 3, message: 'Invalid method' };
+    return jsonResponse(err, 400, rc.noStore);
+  }
+
+  if (method === 'auth.getmobilesession' || method === 'auth.getsession') {
+    const session: LastFmSessionResponse = { session: { name: 'scroxy', key: secret, subscriber: 0 } };
+    return jsonResponse(session, 200, rc.noStore);
+  }
+  if (method === 'user.getinfo') {
+    const user: LastFmUserResponse = {
+      user: { name: 'scroxy', realname: 'scroxy', url: '', playcount: '0', subscriber: '0' },
+    };
+    return jsonResponse(user, 200, rc.noStore);
+  }
+  if (method === 'track.love' || method === 'track.unlove') {
+    return jsonResponse({}, 200, rc.noStore);
+  }
+
+  if (!env.SCROXY_DO) {
+    return jsonResponse(BINDING_ERROR, 503, rc.noStore);
+  }
+
+  const store = createStore(env);
+  if (method === 'track.updatenowplaying') {
+    const event = parseLastFmNowPlaying(params);
+    if (!event) {
+      const err: LastFmErrorResponse = { error: 6, message: 'Missing track or artist parameter' };
+      return jsonResponse(err, 400, rc.noStore);
+    }
+    await store.applyEvent(event);
+    rc.log.info('scrobble_applied', { event: 'playing', protocol: 'lastfm' });
+    ctx.waitUntil(invalidateCachedActivity());
+    return jsonResponse(buildLastFmNowPlayingResponse(event), 200, rc.noStore);
+  }
+
+  const events = parseLastFmScrobbles(params);
+  if (events.length === 0) {
+    const err: LastFmErrorResponse = { error: 6, message: 'Missing track or artist parameter' };
+    return jsonResponse(err, 400, rc.noStore);
+  }
+  for (const event of events) {
+    await store.applyEvent(event);
+  }
+  rc.log.info('scrobble_applied', { event: 'scrobble', protocol: 'lastfm', count: events.length });
+  ctx.waitUntil(invalidateCachedActivity());
+  return jsonResponse(buildLastFmScrobbleResponse(events), 200, rc.noStore);
 }
 
 async function handleActivity(rc: RouteContext): Promise<Response> {
@@ -163,6 +325,9 @@ const ROUTES = new Map<string, Route>([
   ['/scrobble', { methods: WRITE, handler: handleScrobble }],
   ['/webhook', { methods: WRITE, handler: handleScrobble }],
   ['/v1/scrobble', { methods: WRITE, handler: handleScrobble }],
+  ['/apis/listenbrainz/1/validate-token', { methods: READ, handler: handleListenBrainzValidate }],
+  ['/apis/listenbrainz/1/submit-listens', { methods: WRITE, handler: handleListenBrainzSubmit }],
+  ['/2.0', { methods: WRITE, handler: handleLastFm }],
 ]);
 
 /** All public paths, for contract tests. */

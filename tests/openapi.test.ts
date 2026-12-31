@@ -59,10 +59,15 @@ test('every operation has an id, tag, summary and at least one documented error'
 
 test('GET operations: live responses match documented status codes and schemas', async () => {
   for (const { path, method, op } of operations.filter((o) => o.method === 'get')) {
-    const res = await call(createEnv(), { path });
+    const isListenBrainz = path.endsWith('validate-token');
+    const res = await call(createEnv(), {
+      path,
+      headers: isListenBrainz ? { authorization: `Token ${SECRET}` } : undefined,
+    });
     assert.ok(String(res.status) in op.responses, `GET ${path} returned undocumented ${res.status}`);
     const body = await res.json();
-    const kind = path.endsWith('health') ? null : path.endsWith('ready') ? 'Readiness' : 'Activity';
+    const kind =
+      path.endsWith('health') || isListenBrainz ? null : path.endsWith('ready') ? 'Readiness' : 'Activity';
     if (kind) {
       const validate = validators[kind as keyof typeof validators];
       assert.ok(validate(body), `${method} ${path}: ${JSON.stringify(validate.errors)}`);
@@ -72,14 +77,42 @@ test('GET operations: live responses match documented status codes and schemas',
 
 test('POST operations: every spec example is accepted and the response matches its schema', async () => {
   for (const { path, op } of operations.filter((o) => o.method === 'post')) {
-    const examples = Object.values<Json>(resolve(op.requestBody).content['application/json'].examples);
+    const content = resolve(op.requestBody).content;
+    if (path === '/2.0') {
+      const res = await call(createEnv(), {
+        method: 'POST',
+        path,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        rawBody: new URLSearchParams({
+          method: 'track.updateNowPlaying',
+          sk: SECRET,
+          track: 'Song',
+          artist: 'Artist',
+        }).toString(),
+      });
+      assert.equal(res.status, 200, `POST ${path}`);
+      continue;
+    }
+
+    const isListenBrainz = path.endsWith('submit-listens');
+    const examples = Object.values<Json>(content['application/json'].examples);
     for (const example of examples) {
-      const res = await call(createEnv(), { method: 'POST', path, body: example.value, auth: true });
+      const res = await call(createEnv(), {
+        method: 'POST',
+        path,
+        body: example.value,
+        auth: !isListenBrainz,
+        headers: isListenBrainz ? { authorization: `Token ${SECRET}` } : undefined,
+      });
       assert.equal(res.status, 200, `POST ${path} example ${JSON.stringify(example.value)}`);
       const body = (await res.json()) as Json;
-      assert.equal(body.ok, true);
-      const { ok: _ok, ...activity } = body;
-      assert.ok(validators.Activity(activity), JSON.stringify(validators.Activity.errors));
+      if (isListenBrainz) {
+        assert.equal(body.status, 'ok');
+      } else {
+        assert.equal(body.ok, true);
+        const { ok: _ok, ...activity } = body;
+        assert.ok(validators.Activity(activity), JSON.stringify(validators.Activity.errors));
+      }
     }
   }
 });

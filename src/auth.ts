@@ -16,6 +16,15 @@ export async function timingSafeEqualText(a: string, b: string): Promise<boolean
   return diff === 0;
 }
 
+async function checkHeaderSecret(request: Request, secret: string): Promise<boolean | null> {
+  const headerSecret = request.headers.get('x-webhook-secret')?.trim();
+  if (headerSecret) return timingSafeEqualText(headerSecret, secret);
+
+  const auth = request.headers.get('authorization')?.trim() ?? '';
+  if (auth.startsWith('Bearer ')) return timingSafeEqualText(auth.slice(7).trim(), secret);
+  return null;
+}
+
 export async function isReadAuthorized(request: Request, env: Env): Promise<boolean> {
   const secret = env.PROXY_SECRET?.trim();
   if (!secret) return true;
@@ -27,11 +36,46 @@ export async function isReadAuthorized(request: Request, env: Env): Promise<bool
 export async function isWebhookAuthorized(request: Request, env: Env): Promise<boolean> {
   const secret = env.WEBHOOK_SECRET?.trim();
   if (!secret) return false;
+  return (await checkHeaderSecret(request, secret)) ?? false;
+}
 
-  const headerSecret = request.headers.get('x-webhook-secret')?.trim();
-  if (headerSecret) return timingSafeEqualText(headerSecret, secret);
+export async function isListenBrainzAuthorized(
+  request: Request,
+  env: Env,
+  allowQueryToken = false
+): Promise<boolean> {
+  const secret = env.WEBHOOK_SECRET?.trim();
+  if (!secret) return false;
+
+  const headerResult = await checkHeaderSecret(request, secret);
+  if (headerResult !== null) return headerResult;
 
   const auth = request.headers.get('authorization')?.trim() ?? '';
-  if (!auth.startsWith('Bearer ')) return false;
-  return timingSafeEqualText(auth.slice(7).trim(), secret);
+  if (auth) {
+    const match = /^Token\s+(.+)$/i.exec(auth);
+    const candidate = match?.[1] ? match[1].trim() : /\s/.test(auth) ? '' : auth;
+    if (candidate) return timingSafeEqualText(candidate, secret);
+  }
+
+  if (allowQueryToken) {
+    const queryToken = new URL(request.url).searchParams.get('token')?.trim();
+    if (queryToken) return timingSafeEqualText(queryToken, secret);
+  }
+  return false;
+}
+
+export async function isLastFmAuthorized(
+  request: Request,
+  params: URLSearchParams,
+  env: Env
+): Promise<boolean> {
+  const secret = env.WEBHOOK_SECRET?.trim();
+  if (!secret) return false;
+
+  const headerResult = await checkHeaderSecret(request, secret);
+  if (headerResult !== null) return headerResult;
+
+  const sk = params.get('sk')?.trim();
+  if (!sk) return false;
+  return timingSafeEqualText(sk, secret);
 }
